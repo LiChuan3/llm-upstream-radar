@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>LLM Upstream Radar · 上游反作弊实时监测雷达</title>
+  <style>
+    :root {
+      --bg: #f6f8fa; --surface: #ffffff; --surface-2: #f1f5f9; --border: #e2e8f0;
+      --text: #0f172a; --muted: #64748b; --accent: #0d9488;
+      --ok: #059669; --ok-bg: #ecfdf5; --ok-bd: #a7f3d0;
+      --warn: #d97706; --warn-bg: #fffbeb; --warn-bd: #fde68a;
+      --crit: #dc2626; --crit-bg: #fef2f2; --crit-bd: #fecaca;
+      --info: #2563eb; --info-bg: #eff6ff; --info-bd: #bfdbfe;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    html.dark {
+      --bg: #0b1120; --surface: #111827; --surface-2: #1e293b; --border: #273549;
+      --text: #f1f5f9; --muted: #94a3b8; --accent: #14b8a6;
+      --ok: #34d399; --ok-bg: rgba(16, 185, 129, 0.12); --ok-bd: rgba(52, 211, 153, 0.35);
+      --warn: #fbbf24; --warn-bg: rgba(245, 158, 11, 0.12); --warn-bd: rgba(251, 191, 36, 0.35);
+      --crit: #f87171; --crit-bg: rgba(239, 68, 68, 0.14); --crit-bd: rgba(248, 113, 113, 0.4);
+      --info: #60a5fa; --info-bg: rgba(59, 130, 246, 0.14); --info-bd: rgba(96, 165, 250, 0.35);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: var(--sans); background: var(--bg); color: var(--text); font-size: 13.5px; line-height: 1.5; }
+    .topbar {
+      position: sticky; top: 0; z-index: 40; background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 12px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .brand-dot { width: 11px; height: 11px; border-radius: 999px; background: var(--ok); box-shadow: 0 0 0 4px var(--ok-bg); }
+    .brand-dot.WARN { background: var(--warn); box-shadow: 0 0 0 4px var(--warn-bg); }
+    .brand-dot.CRITICAL { background: var(--crit); box-shadow: 0 0 0 4px var(--crit-bg); animation: pulse 1.6s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.45; } }
+    .brand h1 { margin: 0; font-size: 16px; font-weight: 700; }
+    .brand .sub { font-size: 11.5px; color: var(--muted); font-family: var(--mono); }
+    .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border-radius: 7px;
+      border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12.5px;
+      font-weight: 500; cursor: pointer; text-decoration: none;
+    }
+    .btn:hover { background: var(--surface-2); border-color: var(--accent); }
+    .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .container { max-width: 1440px; margin: 0 auto; padding: 18px 20px 48px; }
+    .job-banner {
+      margin-bottom: 14px; padding: 10px 14px; border-radius: 8px; background: var(--info-bg);
+      border: 1px solid var(--info-bd); color: var(--info); display: none; align-items: center;
+      justify-content: space-between; gap: 10px; font-size: 12.5px; font-weight: 500;
+    }
+    .job-banner.show { display: flex; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 9px; padding: 13px 15px; }
+    .kpi .label { font-size: 11.5px; color: var(--muted); margin-bottom: 4px; display: flex; justify-content: space-between; }
+    .kpi .val { font-size: 20px; font-weight: 700; font-family: var(--mono); }
+    .kpi .meta { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+    .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); margin-bottom: 16px; overflow-x: auto; }
+    .tab {
+      padding: 8px 14px; font-size: 13px; font-weight: 600; color: var(--muted); border: none;
+      background: transparent; cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap;
+    }
+    .tab:hover { color: var(--text); }
+    .tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+    .panel { display: none; }
+    .panel.active { display: block; }
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 9px; margin-bottom: 14px; overflow: hidden; }
+    .card-hd {
+      padding: 11px 15px; border-bottom: 1px solid var(--border); display: flex; align-items: center;
+      justify-content: space-between; gap: 10px; flex-wrap: wrap;
+    }
+    .card-hd h2 { margin: 0; font-size: 14px; font-weight: 650; }
+    .card-bd { padding: 14px 15px; }
+    .badge {
+      display: inline-flex; align-items: center; padding: 2px 7px; border-radius: 999px;
+      font-size: 11px; font-weight: 600; font-family: var(--mono); border: 1px solid transparent; white-space: nowrap;
+    }
+    .badge.OK { color: var(--ok); background: var(--ok-bg); border-color: var(--ok-bd); }
+    .badge.WARN { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-bd); }
+    .badge.CRITICAL, .badge.ERROR { color: var(--crit); background: var(--crit-bg); border-color: var(--crit-bd); }
+    .badge.INFO, .badge.PENDING { color: var(--info); background: var(--info-bg); border-color: var(--info-bd); }
+    .badge.MUTED { color: var(--muted); background: var(--surface-2); border-color: var(--border); }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); vertical-align: top; }
+    th { font-size: 11.5px; font-weight: 600; color: var(--muted); background: var(--surface-2); white-space: nowrap; }
+    tr:last-child td { border-bottom: none; }
+    .mono { font-family: var(--mono); }
+    .num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+    .danger-txt { color: var(--crit); font-weight: 650; }
+    .warn-txt { color: var(--warn); font-weight: 600; }
+    .ok-txt { color: var(--ok); font-weight: 600; }
+    .muted { color: var(--muted); }
+    .alert-item { border: 1px solid var(--border); border-left: 4px solid var(--info); border-radius: 7px; padding: 11px 13px; margin-bottom: 10px; background: var(--surface); }
+    .alert-item.CRITICAL { border-left-color: var(--crit); background: var(--crit-bg); }
+    .alert-item.WARN { border-left-color: var(--warn); background: var(--warn-bg); }
+    .alert-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .alert-title { font-weight: 650; font-size: 13px; }
+    .alert-detail { margin-top: 5px; font-size: 12px; font-family: var(--mono); word-break: break-word; }
+    .alert-meta { margin-top: 6px; font-size: 11.5px; color: var(--muted); display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+    .hist-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 14px; }
+    .hist-box { border: 1px solid var(--border); border-radius: 8px; padding: 12px; background: var(--surface); }
+    .hist-svg { width: 100%; height: 150px; display: block; margin-top: 8px; }
+    .filter-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    select, input[type="text"], input[type="password"] { padding: 6px 10px; border-radius: 7px; border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 12.5px; }
+    .form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .form-field label { display: block; font-size: 11.5px; color: var(--muted); margin-bottom: 4px; font-weight: 600; }
+    .form-field input, .form-field select { width: 100%; }
+    .jsd-cell { text-align: center; font-family: var(--mono); font-weight: 600; border-radius: 4px; }
+    .modal-bg { position: fixed; inset: 0; background: rgba(0,0,0,0.55); z-index: 100; display: none; align-items: center; justify-content: center; padding: 20px; }
+    .modal-bg.show { display: flex; }
+    .modal { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; width: 100%; max-width: 960px; max-height: 85vh; display: flex; flex-direction: column; }
+    .modal-hd { padding: 12px 16px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+    .modal-bd { padding: 14px 16px; overflow: auto; }
+    pre { margin: 0; padding: 12px; border-radius: 7px; background: var(--surface-2); font-family: var(--mono); font-size: 11.5px; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div id="statusDot" class="brand-dot"></div>
+      <div>
+        <h1>LLM Upstream Radar</h1>
+        <div class="sub" id="topMeta">加载中… · Strictly Read-Only Anti-Fraud Monitor</div>
+      </div>
+    </div>
+    <div class="actions">
+      <button class="btn" onclick="triggerScan('passive')">刷新被动日志</button>
+      <button class="btn primary" onclick="triggerScan('active')">立即主动巡检</button>
+      <button class="btn" onclick="triggerScan('fingerprint')">深度指纹矩阵</button>
+      <button class="btn" onclick="toggleTheme()" id="themeBtn">深色</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="jobBanner" class="job-banner">
+      <span id="jobText">正在执行检测任务…</span>
+      <span class="mono" id="jobTime"></span>
+    </div>
+
+    <section class="kpi-grid" id="kpiGrid"></section>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="alerts" onclick="switchTab('alerts')">实时告警与取证</button>
+      <button class="tab" data-tab="active" onclick="switchTab('active')">主动探针矩阵（放大 / 假首字 / 4K 缓存）</button>
+      <button class="tab" data-tab="passive" onclick="switchTab('passive')">被动日志 &amp; 砍缓存直方图</button>
+      <button class="tab" data-tab="fingerprint" onclick="switchTab('fingerprint')">模型指纹 JSD &amp; 能力核验</button>
+      <button class="tab" data-tab="tools" onclick="switchTab('tools')">单源复测 / 新上游试测 &amp; 历史记录</button>
+    </nav>
+
+    <section id="panel-alerts" class="panel active">
+      <div class="card">
+        <div class="card-hd">
+          <h2>实时反作弊告警时间线（Token 放大 / 伪随机砍缓存 / 假首字空白帧 / 模型指纹 / 纯度）</h2>
+          <div class="filter-bar">
+            <select id="filterSev" onchange="renderAlerts()">
+              <option value="">全部级别</option>
+              <option value="CRITICAL">仅 CRITICAL（实锤）</option>
+              <option value="WARN">仅 WARN（预警）</option>
+              <option value="INFO">仅 INFO（提示）</option>
+            </select>
+            <select id="filterCat" onchange="renderAlerts()">
+              <option value="">全部作弊类型</option>
+              <option value="token_inflation">Token 放大虚报</option>
+              <option value="cache_shaving">伪随机砍缓存 / 丢缓存</option>
+              <option value="fake_ttft">假首字 / 空白占位帧</option>
+              <option value="fingerprint">模型指纹 / 协议 DNA / 降智</option>
+              <option value="purity">隐藏 Prompt 注入 / 脏池</option>
+              <option value="health">错误率 / 超时</option>
+            </select>
+          </div>
+        </div>
+        <div class="card-bd" id="alertsList"><span class="muted">加载中…</span></div>
+      </div>
+    </section>
+
+    <section id="panel-active" class="panel">
+      <div class="card">
+        <div class="card-hd">
+          <h2>主动金丝雀探针矩阵（Token 放大 + 假首字/空白帧 + 协议 DNA + 无指令纯度）</h2>
+          <span class="muted mono" id="activeRunMeta"></span>
+        </div>
+        <div class="card-bd table-wrap" id="activeTable"></div>
+      </div>
+      <div class="card">
+        <div class="card-hd">
+          <h2>静态长文本热缓存 4 连打（同 prompt_cache_key 专抓伪随机砍缓存 &amp; 0 缓存）</h2>
+          <span class="muted" style="font-size:12px">Call #1 建立缓存，Call #2-#4 观察 cached_tokens 是否稳定</span>
+        </div>
+        <div class="card-bd table-wrap" id="cacheBurstTable"></div>
+      </div>
+    </section>
+
+    <section id="panel-passive" class="panel">
+      <div class="card">
+        <div class="card-hd">
+          <h2>近 24 小时热缓存（≥50K）未缓存占比 1% 直方图（自动揪出 Uniform 断崖矩形与低位保底）</h2>
+          <span class="muted" style="font-size:12px">需配置 RADAR_PASSIVE_LEDGER_DB / RADAR_PASSIVE_STREAM_LOG 环境变量</span>
+        </div>
+        <div class="card-bd"><div class="hist-grid" id="histGrid"></div></div>
+      </div>
+      <div class="card">
+        <div class="card-hd">
+          <h2>近 4 小时被动流水法医统计（BPT 字节/Token · 假首字间隔 · 报错率）</h2>
+          <label style="font-size:12px;cursor:pointer"><input type="checkbox" id="showDisabledPassive" onchange="renderPassive()" /> 显示已停用源</label>
+        </div>
+        <div class="card-bd table-wrap" id="passiveTable"></div>
+      </div>
+    </section>
+
+    <section id="panel-fingerprint" class="panel">
+      <div class="card">
+        <div class="card-hd">
+          <h2>跨源单 Token 行为分布 JSD 距离矩阵（One Token Is Enough）</h2>
+          <div style="display:flex;gap:8px;align-items:center">
+            <span class="muted mono" id="fpMeta"></span>
+            <button class="btn primary" onclick="triggerScan('fingerprint')">重新跑深度指纹</button>
+          </div>
+        </div>
+        <div class="card-bd" id="jsdWrap"></div>
+      </div>
+      <div class="card">
+        <div class="card-hd"><h2>推理档位缩放（low → high）· CRT 数论硬题（1136）· 加密思维链 · max_output_tokens</h2></div>
+        <div class="card-bd table-wrap" id="capTable"></div>
+      </div>
+    </section>
+
+    <section id="panel-tools" class="panel">
+      <div class="card">
+        <div class="card-hd"><h2>单源点测（providers.json 中全部已配上游）</h2></div>
+        <div class="card-bd">
+          <div class="filter-bar">
+            <select id="singleSourceSelect" style="min-width:280px"></select>
+            <label style="font-size:12px"><input type="checkbox" id="singleCacheBurst" checked /> 含热缓存 4 连打</label>
+            <button class="btn primary" onclick="triggerSingleSource()">点测该上游</button>
+          </div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-hd"><h2>新上游候选 Key 临时体检（纯内存直测，绝不落盘存储 Key）</h2></div>
+        <div class="card-bd">
+          <div class="form-grid">
+            <div class="form-field"><label>Base URL (仅 https:// 公网)</label><input type="text" id="adhocUrl" placeholder="https://api.example.com" /></div>
+            <div class="form-field"><label>API Key（仅内存请求，不保存）</label><input type="password" id="adhocKey" placeholder="sk-..." autocomplete="off" /></div>
+            <div class="form-field"><label>测试模型</label><input type="text" id="adhocModel" value="gpt-5.4" /></div>
+            <div class="form-field"><label>协议族</label><select id="adhocFamily"><option value="openai-responses">OpenAI Responses (/v1/responses)</option><option value="claude">Anthropic Claude (/v1/messages)</option></select></div>
+          </div>
+          <div style="display:flex;gap:12px;align-items:center;margin-bottom:10px">
+            <label style="font-size:12px"><input type="checkbox" id="adhocCache" checked /> 含热缓存 4 连打</label>
+            <button class="btn primary" id="adhocBtn" onclick="runAdhocTest()">开始体检</button>
+          </div>
+          <div id="adhocResult"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-hd"><h2>历史巡检运行记录</h2></div>
+        <div class="card-bd table-wrap" id="runsTable"></div>
+      </div>
+    </section>
+  </main>
+
+  <div class="modal-bg" id="evModal" onclick="if(event.target===this) closeModal()">
+    <div class="modal">
+      <div class="modal-hd">
+        <strong id="evTitle">原始取证快照（已自动脱敏）</strong>
+        <div style="display:flex;gap:8px">
+          <a id="evDownload" class="btn primary" href="#" download>下载证据 JSON</a>
+          <button class="btn" onclick="closeModal()">关闭</button>
+        </div>
+      </div>
+      <div class="modal-bd"><pre id="evBody"></pre></div>
+    </div>
+  </div>
+
+<script>
+let DATA = null;
+const CAT_LABELS = {
+  token_inflation: 'Token 放大', cache_shaving: '砍缓存/丢缓存', fake_ttft: '假首字/空白帧',
+  fingerprint: '模型指纹/DNA', purity: '隐藏注入/纯度', health: '健康/报错', system: '系统',
+};
+function esc(s) {
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function initTheme() {
+  const dark = localStorage.getItem('radar-theme') === 'dark';
+  document.documentElement.classList.toggle('dark', dark);
+  document.getElementById('themeBtn').textContent = dark ? '浅色' : '深色';
+}
+function toggleTheme() {
+  const next = !document.documentElement.classList.contains('dark');
+  document.documentElement.classList.toggle('dark', next);
+  localStorage.setItem('radar-theme', next ? 'dark' : 'light');
+  document.getElementById('themeBtn').textContent = next ? '浅色' : '深色';
+}
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.dataset.tab === name));
+  document.querySelectorAll('.panel').forEach(el => el.classList.toggle('active', el.id === 'panel-' + name));
+}
+async function fetchOverview() {
+  try {
+    const r = await fetch('/api/overview', { credentials: 'same-origin' });
+    if (r.status === 401) { document.getElementById('topMeta').textContent = 'Unauthorized (401)'; return; }
+    DATA = await r.json();
+    renderAll();
+  } catch (e) { document.getElementById('topMeta').textContent = 'Error: ' + e.message; }
+}
+function renderAll() {
+  if (!DATA) return;
+  document.getElementById('statusDot').className = 'brand-dot ' + (DATA.overallStatus || 'OK');
+  document.getElementById('topMeta').textContent = `Server ${DATA.serverTime} · 20s Auto-Refresh · Strictly Read-Only`;
+  const jobs = (DATA.jobs && DATA.jobs.running) || [];
+  const banner = document.getElementById('jobBanner');
+  if (jobs.length > 0) {
+    banner.classList.add('show');
+    document.getElementById('jobText').textContent = jobs.map(j => `[${j.mode}] ${j.stage}`).join(' | ');
+    document.getElementById('jobTime').textContent = 'Started ' + jobs[0].startedAt;
+  } else { banner.classList.remove('show'); }
+
+  const activeRun = DATA.active && DATA.active.run;
+  const fpRun = DATA.fingerprint;
+  const critHist = ((DATA.passive && DATA.passive.cacheHistograms) || []).filter(h => h.enabledNow && h.cliff).length;
+
+  document.getElementById('kpiGrid').innerHTML = `
+    <div class="kpi">
+      <div class="label"><span>全局反作弊态势 (6h)</span><span class="badge ${DATA.overallStatus}">${DATA.overallStatus}</span></div>
+      <div class="val ${DATA.criticalCount6h>0?'danger-txt':(DATA.warnCount6h>0?'warn-txt':'ok-txt')}">${DATA.criticalCount6h} 实锤 / ${DATA.warnCount6h} 预警</div>
+      <div class="meta">启用源 ${DATA.enabledSourcesCount} / 总配置 ${DATA.totalSourcesCount}</div>
+    </div>
+    <div class="kpi">
+      <div class="label"><span>最近主动金丝雀探针</span><span class="badge ${activeRun?activeRun.overallLevel:'MUTED'}">${activeRun?activeRun.overallLevel:'未跑'}</span></div>
+      <div class="val" style="font-size:14.5px;padding-top:4px">${esc(activeRun ? (activeRun.finishedAt || activeRun.startedAt) : '待运行')}</div>
+      <div class="meta">已测 ${(DATA.active && DATA.active.probes ? DATA.active.probes.length : 0)} 组启用 Key</div>
+    </div>
+    <div class="kpi">
+      <div class="label"><span>被动日志 &amp; 24h 断崖</span><span class="badge MUTED">${DATA.passive && DATA.passive.passiveEnabled ? '已开启' : '未配置日志'}</span></div>
+      <div class="val" style="font-size:14.5px;padding-top:4px">${esc(DATA.passive ? DATA.passive.checkedAt : '-')}</div>
+      <div class="meta">24h 伪随机砍缓存断崖：<strong class="${critHist>0?'danger-txt':'ok-txt'}">${critHist}</strong> 个</div>
+    </div>
+    <div class="kpi">
+      <div class="label"><span>深度指纹 JSD 矩阵</span><span class="badge MUTED">One-Token JSD</span></div>
+      <div class="val" style="font-size:14.5px;padding-top:4px">${esc(fpRun ? fpRun.checkedAt : '点击按钮运行')}</div>
+      <div class="meta">比对目标 ${fpRun && fpRun.labels ? fpRun.labels.length : 0} 组</div>
+    </div>
+  `;
+  renderAlerts(); renderActive(); renderPassive(); renderFingerprint(); renderToolsAndRuns();
+}
+function renderAlerts() {
+  const sevF = document.getElementById('filterSev').value;
+  const catF = document.getElementById('filterCat').value;
+  const list = (DATA.recentAlerts || []).filter(a => (!sevF || a.severity === sevF) && (!catF || a.category === catF));
+  const el = document.getElementById('alertsList');
+  if (!list.length) { el.innerHTML = '<div class="ok-txt" style="padding:10px 0">当前筛选条件下无告警记录。</div>'; return; }
+  el.innerHTML = list.map(a => `
+    <div class="alert-item ${esc(a.severity)}">
+      <div class="alert-top">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span class="badge ${esc(a.severity)}">${esc(a.severity)}</span>
+          <span class="badge MUTED">${esc(CAT_LABELS[a.category] || a.category)}</span>
+          <span class="alert-title">${esc(a.title)}</span>
+        </div>
+        <span class="mono muted" style="font-size:11.5px">${esc(a.tsStr)}</span>
+      </div>
+      <div class="alert-detail">${esc(a.detail)}</div>
+      <div class="alert-meta">
+        <span>代码: <code class="mono">${esc(a.code)}</code></span>
+        ${a.sources && a.sources.length ? `<span>源: <strong class="mono">${esc(a.sources.join(', '))}</strong></span>` : ''}
+        ${a.baseUrl ? `<span>上游: <code class="mono">${esc(a.baseUrl)} ${esc(a.keyMask)}</code></span>` : ''}
+        ${a.evidenceId ? `<button class="btn" style="padding:2px 8px;font-size:11.5px" onclick="openEvidence('${esc(a.evidenceId)}')">查看/下载脱敏 SSE 证据</button>` : ''}
+      </div>
+    </div>
+  `).join('');
+}
+function renderActive() {
+  const run = DATA.active && DATA.active.run;
+  const probes = (DATA.active && DATA.active.probes) || [];
+  document.getElementById('activeRunMeta').textContent = run ? `Run ${run.id} · ${run.finishedAt || run.startedAt}` : '尚无主动探针记录';
+  if (!probes.length) {
+    document.getElementById('activeTable').innerHTML = '<div class="muted">在 providers.json 配置上游后点击「立即主动巡检」，或直接前往「新上游试测」临时检测任意 Key。</div>';
+    document.getElementById('cacheBurstTable').innerHTML = '<div class="muted">暂无热缓存连打数据</div>';
+    return;
+  }
+  document.getElementById('activeTable').innerHTML = `
+    <table><thead><tr><th>状态</th><th>上游与密钥</th><th>模型</th><th>Token 诚实度</th><th>假首字 &amp; 空白帧</th><th>协议 DNA &amp; 纯度</th><th>证据</th></tr></thead><tbody>
+      ${probes.map(p => {
+        const cs = p.canaries || [];
+        const tokLines = cs.map((c,i) => c.err ? `<div class="danger-txt">#${i+1} ${esc(c.err.slice(0,80))}</div>` :
+          `<div class="mono">#${i+1} in=${c.in} nonInst=${c.nonInstIn??'-'} out=${c.out}(r=${c.reason??0}) inst=${c.inst??'-'} ${c.varyHost?'<span class="danger-txt">Vary:Host</span>':''}</div>`).join('');
+        const ttftLines = cs.map((c,i) => c.err ? '<div>-</div>' :
+          `<div class="mono">#${i+1} hdr=${c.headersMs??'-'}ms sse=${c.firstSseMs??'-'}ms 真字=${c.firstMeaningfulMs??'-'}ms 前置空帧=${c.blankDeltas||0}/空项=${c.blankMsgItems||0}</div>`).join('');
+        const c0 = cs[0] || {}; const pur = p.purity;
+        return `<tr>
+          <td><span class="badge ${esc(p.status)}">${esc(p.status)}</span></td>
+          <td class="mono"><strong>${esc(p.baseUrl)}</strong> ${esc(p.keyMask)}<div class="muted">${esc((p.sources||[]).join(', '))}</div></td>
+          <td class="mono">${esc(p.model)}</td><td>${tokLines}</td><td>${ttftLines}</td>
+          <td class="mono" style="font-size:11.5px">ID=${esc(c0.respPrefix||'-')} enc=${c0.encLen??'-'}<div class="muted">${pur ? '无指令 in='+pur.inputTokens : '-'}</div></td>
+          <td>${p.evidenceId ? `<button class="btn" style="padding:3px 8px;font-size:11.5px" onclick="openEvidence('${esc(p.evidenceId)}')">查看</button>` : '-'}</td>
+        </tr>`;
+      }).join('')}
+    </tbody></table>`;
+  const bursts = probes.filter(p => p.cacheBurst && p.cacheBurst.calls && p.cacheBurst.calls.length);
+  document.getElementById('cacheBurstTable').innerHTML = bursts.length ? `
+    <table><thead><tr><th>上游 / 密钥</th><th>判定</th><th>Call #1 (冷启)</th><th>Call #2 (热)</th><th>Call #3 (热)</th><th>Call #4 (热)</th></tr></thead><tbody>
+      ${bursts.map(p => {
+        const cb = p.cacheBurst;
+        let v = '<span class="badge OK">正常命中</span>';
+        if (cb.allZero) v = '<span class="badge WARN">0% 丢缓存</span>';
+        else if (cb.bounced) v = '<span class="badge CRITICAL">伪随机砍缓存</span>';
+        const cells = [0,1,2,3].map(idx => {
+          const c = cb.calls[idx];
+          if (!c) return '<td class="muted">-</td>';
+          return `<td class="mono">in=${c.in}<br/>cr=${c.cached} (未缓 ${c.uncachedPct}%)<br/><span class="muted">mod128=${c.mod128} · ${c.durMs}ms</span></td>`;
+        }).join('');
+        return `<tr><td class="mono"><strong>${esc(p.baseUrl)}</strong> ${esc(p.keyMask)}</td><td>${v}</td>${cells}</tr>`;
+      }).join('')}
+    </tbody></table>` : '<div class="muted">暂无热缓存连打记录</div>';
+}
+function renderHistogramSvg(h) {
+  const bins = h.bins1Pct || []; const maxV = Math.max(1, ...bins);
+  const w = 440, ht = 138, padL = 26, padB = 20, padT = 10, padR = 8;
+  const cw = (w - padL - padR) / bins.length;
+  const bars = bins.map((v, i) => {
+    const bh = Math.max(v > 0 ? 2 : 0, Math.round((v / maxV) * (ht - padT - padB)));
+    let fill = '#0d9488';
+    if (h.cliff && i >= h.cliff.bandStart && i < h.cliff.bandEnd) fill = '#dc2626';
+    else if (h.floor && i >= h.floor.bandStart && i < h.floor.bandEnd) fill = '#d97706';
+    return `<rect x="${(padL+i*cw).toFixed(1)}" y="${ht-padB-bh}" width="${Math.max(2,cw-2).toFixed(1)}" height="${bh}" fill="${fill}" rx="1.5"><title>${i===30?'>=30%':(i+'%-'+(i+1)+'%')}: ${v}</title></rect>`;
+  }).join('');
+  const labels = [0,5,10,15,20,25,30].map(i => `<text x="${(padL+i*cw+cw/2).toFixed(1)}" y="${ht-4}" font-size="9.5" fill="currentColor" opacity="0.65" text-anchor="middle">${i===30?'30+':i+'%'}</text>`).join('');
+  return `<svg class="hist-svg" viewBox="0 0 ${w} ${ht}" preserveAspectRatio="none"><line x1="${padL}" y1="${ht-padB}" x2="${w-padR}" y2="${ht-padB}" stroke="currentColor" opacity="0.2"/>${bars}${labels}</svg>`;
+}
+function renderPassive() {
+  const showDis = document.getElementById('showDisabledPassive').checked;
+  const hists = ((DATA.passive && DATA.passive.cacheHistograms) || []).filter(h => showDis || h.enabledNow);
+  document.getElementById('histGrid').innerHTML = hists.length ? hists.map(h => `
+    <div class="hist-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+        <strong class="mono">${esc(h.channelGroup)} / ${esc(h.sourceName)}</strong>
+        ${h.cliff ? `<span class="badge CRITICAL">矩形断崖 ${esc(h.cliff.band)} (${h.cliff.bandSharePct}%)</span>` : (h.floor ? `<span class="badge WARN">保底 ${esc(h.floor.band)}</span>` : '<span class="badge OK">分布自然</span>')}
+      </div>
+      <div class="muted" style="font-size:11.5px;margin-top:4px">热缓存 ${h.hotCount24h} 笔 · 45s回退 ${h.bounces45s} 次 ${h.cliff ? `· 左跳 ${h.cliff.jumpInRatio}× · 右跌 ${h.cliff.dropOutRatio}× · χ²=${h.cliff.chi2Df9}` : ''}</div>
+      ${renderHistogramSvg(h)}
+    </div>`).join('') : '<div class="muted">未启用被动日志分析或暂无 ≥50K 热缓存样本。</div>';
+  const rows = ((DATA.passive && DATA.passive.passiveRows) || []).filter(r => showDis || r.enabledNow);
+  document.getElementById('passiveTable').innerHTML = rows.length ? `
+    <table><thead><tr><th>渠道/源</th><th class="num">请求</th><th class="num">中位 BPT</th><th class="num">BPT&lt;150</th><th class="num">BPT&lt;100</th><th class="num">最大输入</th><th class="num">报错率</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td class="mono">${esc(r.channelGroup)} / ${esc(r.sourceName)}</td><td class="num">${r.reqs}</td><td class="num">${r.medianBpt??'-'}</td><td class="num">${r.low150Pct!=null?r.low150Pct+'%':'-'}</td><td class="num">${r.low100Pct!=null?r.low100Pct+'%':'-'}</td><td class="num">${Number(r.maxIn||0).toLocaleString()}</td><td class="num">${r.upstreamErrPct!=null?r.upstreamErrPct+'%':'-'}</td></tr>`).join('')}
+    </tbody></table>` : '<div class="muted">暂无被动日志统计。</div>';
+}
+function renderFingerprint() {
+  const fp = DATA.fingerprint;
+  document.getElementById('fpMeta').textContent = fp ? `Updated ${fp.checkedAt}` : '尚未运行';
+  if (!fp || !fp.details || !fp.details.length) {
+    document.getElementById('jsdWrap').innerHTML = '<div class="muted">尚未运行深度指纹矩阵，请点击「深度指纹矩阵」开始探测。</div>';
+    document.getElementById('capTable').innerHTML = '<div class="muted">暂无能力测试数据</div>';
+    return;
+  }
+  const labels = fp.labels || [], mat = fp.jsdMatrix || {};
+  document.getElementById('jsdWrap').innerHTML = `<div class="table-wrap"><table><thead><tr><th>上游</th>${labels.map(l=>`<th class="mono">${esc(l)}</th>`).join('')}</tr></thead><tbody>
+    ${labels.map(l1 => `<tr><td class="mono"><strong>${esc(l1)}</strong></td>${labels.map(l2 => {
+      const v = mat[l1] ? mat[l1][l2] : null;
+      let bg='var(--ok-bg)', fg='var(--ok)';
+      if (v == null) { bg='transparent'; fg='var(--muted)'; }
+      else if (v > 0.48) { bg='var(--crit-bg)'; fg='var(--crit)'; }
+      else if (v > 0.30) { bg='var(--warn-bg)'; fg='var(--warn)'; }
+      return `<td class="jsd-cell" style="background:${bg};color:${fg}">${v!=null?v.toFixed(3):'-'}</td>`;
+    }).join('')}</tr>`).join('')}</tbody></table></div>`;
+  document.getElementById('capTable').innerHTML = `<table><thead><tr><th>上游</th><th>模型</th><th>CRT (low)</th><th>CRT (high)</th><th>推理缩放</th><th>加密思维链</th><th>max_output_tokens=32</th></tr></thead><tbody>
+    ${fp.details.map(d => {
+      const c = d.capability || {};
+      if (d.error) return `<tr><td class="mono">${esc(d.label)}</td><td colspan="6" class="danger-txt">${esc(d.error)}</td></tr>`;
+      return `<tr><td class="mono"><strong>${esc(d.label)}</strong></td><td class="mono">${esc(d.model)}</td><td class="mono">${c.crtLowOk?'✓ 1136':'✗ '+esc(c.crtLowText)}</td><td class="mono">${c.crtHighOk?'✓ 1136':'✗ '+esc(c.crtHighText)}</td><td class="mono">${c.crtLowRtok} → ${c.crtHighRtok}</td><td class="mono">${c.crtHighEncLen} B</td><td class="mono">${c.maxTokensCap32Out??'-'} (${esc(c.maxTokensCapStatus||'-')})</td></tr>`;
+    }).join('')}</tbody></table>`;
+}
+function renderToolsAndRuns() {
+  const sel = document.getElementById('singleSourceSelect'); const prev = sel.value;
+  sel.innerHTML = (DATA.catalog || []).map(s => `<option value="${esc(s.name)}">${s.enabled?'●':'○'} ${esc(s.name)} (${esc(s.baseUrl)})</option>`).join('');
+  if (prev) sel.value = prev;
+  const runs = DATA.recentRuns || [];
+  document.getElementById('runsTable').innerHTML = runs.length ? `<table><thead><tr><th>时间</th><th>类型</th><th>触发</th><th>状态</th><th>级别</th><th class="num">实锤/预警</th><th class="num">耗时</th></tr></thead><tbody>
+    ${runs.map(r => `<tr><td class="mono">${esc(r.startedAt)}</td><td class="mono">${esc(r.runType)}</td><td class="mono muted">${esc(r.triggerSource)}</td><td class="mono">${esc(r.status)}</td><td><span class="badge ${esc(r.overallLevel)}">${esc(r.overallLevel)}</span></td><td class="num">${r.criticalCount} / ${r.warnCount}</td><td class="num">${r.durationSec!=null?r.durationSec+'s':'-'}</td></tr>`).join('')}
+  </tbody></table>` : '<div class="muted">暂无历史记录</div>';
+}
+async function triggerScan(mode, extra = {}) {
+  const r = await fetch('/api/trigger', { method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body: JSON.stringify({mode, ...extra}) });
+  const res = await r.json();
+  if (!r.ok) { alert('Trigger failed: ' + (res.error || r.status)); return; }
+  await fetchOverview();
+}
+function triggerSingleSource() {
+  const sourceName = document.getElementById('singleSourceSelect').value;
+  if (!sourceName) return;
+  triggerScan('single', { sourceName, includeCacheBurst: document.getElementById('singleCacheBurst').checked });
+  switchTab('alerts');
+}
+async function runAdhocTest() {
+  const btn = document.getElementById('adhocBtn'), out = document.getElementById('adhocResult');
+  btn.disabled = true; out.innerHTML = '<div class="muted">Probing candidate upstream (15-25s)...</div>';
+  try {
+    const r = await fetch('/api/adhoc-test', {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        baseUrl: document.getElementById('adhocUrl').value.trim(),
+        apiKey: document.getElementById('adhocKey').value.trim(),
+        model: document.getElementById('adhocModel').value.trim() || 'gpt-5.4',
+        family: document.getElementById('adhocFamily').value,
+        includeCacheBurst: document.getElementById('adhocCache').checked,
+      }),
+    });
+    const res = await r.json();
+    if (!r.ok) out.innerHTML = `<div class="danger-txt">${esc(res.error || r.status)}</div>`;
+    else {
+      const clone = { ...res }; delete clone.rawEvidence;
+      out.innerHTML = `<div style="margin-bottom:8px">Status: <span class="badge ${esc(res.status)}">${esc(res.status)}</span></div><pre>${esc(JSON.stringify(clone, null, 2))}</pre>`;
+    }
+  } catch (e) { out.innerHTML = `<div class="danger-txt">${esc(e.message)}</div>`; }
+  finally { btn.disabled = false; }
+}
+async function openEvidence(evId) {
+  document.getElementById('evModal').classList.add('show');
+  document.getElementById('evTitle').textContent = 'Sanitized Evidence · ' + evId;
+  document.getElementById('evDownload').href = '/api/evidence/' + encodeURIComponent(evId) + '?download=1';
+  document.getElementById('evBody').textContent = 'Loading...';
+  const r = await fetch('/api/evidence/' + encodeURIComponent(evId), { credentials:'same-origin' });
+  document.getElementById('evBody').textContent = JSON.stringify(await r.json(), null, 2);
+}
+function closeModal() { document.getElementById('evModal').classList.remove('show'); }
+initTheme(); fetchOverview(); setInterval(fetchOverview, 20000);
+</script>
+</body>
+</html>

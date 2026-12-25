@@ -1,0 +1,30 @@
+[Unit]
+Description=LLM Upstream Anti-Fraud & Honesty Radar (Read-Only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=radar
+Group=radar
+WorkingDirectory=/opt/llm-upstream-radar
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=RADAR_PROVIDERS_FILE=/etc/llm-upstream-radar/providers.json
+Environment=RADAR_DATA_DIR=/var/lib/llm-upstream-radar
+Environment=RADAR_HOST=127.0.0.1
+Environment=RADAR_PORT=8088
+Environment=RADAR_TRUST_PROXY_USER=1
+ExecStart=/usr/bin/python3 -B /opt/llm-upstream-radar/server.py
+Restart=always
+RestartSec=5
+MemoryMax=384M
+CPUQuota=60%
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/llm-upstream-radar
+
+[Install]
+WantedBy=multi-user.target

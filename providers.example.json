@@ -1,0 +1,40 @@
+{
+  "providers": [
+    {
+      "name": "provider-a-responses",
+      "enabled": true,
+      "family": "openai-responses",
+      "channelGroups": ["openai-responses"],
+      "priority": 1,
+      "baseUrl": "https://api.provider-a.example.com",
+      "apiKeys": [
+        {
+          "key": "${PROVIDER_A_API_KEY}",
+          "enabled": true,
+          "remark": "primary"
+        }
+      ],
+      "models": ["gpt-5.4", "gpt-4.1"]
+    },
+    {
+      "name": "provider-b-responses",
+      "enabled": true,
+      "family": "openai-responses",
+      "channelGroups": ["openai-responses"],
+      "priority": 5,
+      "baseUrl": "https://api.provider-b.example.com",
+      "apiKey": "${PROVIDER_B_API_KEY}",
+      "models": ["gpt-5.4"]
+    },
+    {
+      "name": "provider-c-claude",
+      "enabled": false,
+      "family": "claude",
+      "channelGroups": ["claude"],
+      "priority": 10,
+      "baseUrl": "https://api.provider-c.example.com",
+      "apiKey": "${PROVIDER_C_CLAUDE_KEY}",
+      "models": ["claude-sonnet-4-6", "claude-haiku-4-5"]
+    }
+  ]
+}
